@@ -12,15 +12,21 @@
   * { box-sizing: border-box; }
   body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
          background: var(--bg); color: var(--text); }
-  main { max-width: 880px; margin: 0 auto; padding: 28px 16px 60px; }
-  h1 { margin: 0 0 4px; font-size: 26px; }
-  .sub { color: var(--muted); font-size: 13px; margin-bottom: 22px; }
+  main { max-width: 880px; margin: 0 auto; padding: 24px 14px 60px; }
+  h1 { margin: 0 0 12px; font-size: 26px; }
+  h2 { font-size: 16px; margin: 26px 0 10px; color: var(--muted); font-weight: 600; }
+  .nav { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+  .seg { display: inline-flex; background: var(--card); border: 1px solid var(--line);
+         border-radius: 10px; padding: 3px; }
+  .seg a { color: var(--muted); text-decoration: none; padding: 6px 12px; border-radius: 7px; font-size: 14px; }
+  .seg a.on { background: var(--accent); color: #06121f; font-weight: 600; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
   .sub button { background: none; border: 1px solid var(--line); color: var(--muted);
                 border-radius: 6px; padding: 2px 8px; cursor: pointer; margin-left: 6px; }
   .owner { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
            margin-bottom: 12px; overflow: hidden; }
-  .owner > summary { list-style: none; display: grid; grid-template-columns: 40px 1fr auto;
-                     align-items: center; gap: 12px; padding: 14px 18px; cursor: pointer; }
+  .owner > summary { list-style: none; display: grid; grid-template-columns: 36px 1fr auto;
+                     align-items: center; gap: 12px; padding: 14px 16px; cursor: pointer; }
   .owner > summary::-webkit-details-marker { display: none; }
   .rank { font-size: 22px; font-weight: 700; color: var(--muted); text-align: center; }
   .owner.first .rank { color: var(--gold); }
@@ -32,7 +38,7 @@
   .bar > div { height: 100%; background: var(--accent); }
   .owner.first .bar > div { background: var(--gold); }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  th, td { padding: 8px 10px; text-align: center; border-top: 1px solid var(--line);
+  th, td { padding: 8px 8px; text-align: center; border-top: 1px solid var(--line);
            font-variant-numeric: tabular-nums; }
   th { color: var(--muted); font-weight: 500; font-size: 12px; }
   td.team, th.team { text-align: left; }
@@ -42,15 +48,38 @@
   .chk { color: var(--good); }
   .dim { color: #46525f; }
   .tablewrap { overflow-x: auto; padding: 0 8px 8px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .card .tablewrap { padding: 0; }
+  .card th:first-child, .card td:first-child { text-align: left; padding-left: 14px; white-space: nowrap; }
+  .card tr:first-child th { border-top: 0; }
+  td.top { color: var(--gold); font-weight: 700; }
+  td.top::after { content: " ★"; font-size: 11px; }
+  tr.sum td { font-weight: 700; background: #1d2731; }
+  tr.sum td.top::after { content: none; }
+  tr.note td { color: var(--muted); }
+  .live { color: var(--accent); font-size: 11px; margin-left: 4px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .tile.lead { border-color: var(--gold); }
+  .tile .big { font-size: 26px; font-weight: 700; }
+  .tile .big small { font-size: 12px; color: var(--muted); font-weight: 400; margin-left: 4px; }
   .rules { color: var(--muted); font-size: 13px; margin-top: 28px; }
   .rules span { display: inline-block; margin-right: 14px; }
   .err { background: #3a1d1d; border: 1px solid #6b2c2c; padding: 12px; border-radius: 8px; }
+  @media (max-width: 520px) {
+    table { font-size: 13px; } th, td { padding: 7px 5px; }
+    .total { font-size: 24px; }
+  }
 </style>
 </head>
 <body>
 <main>
   <h1 id="title">NFL Team Draft</h1>
-  <div class="sub"><span id="status">Loading live NFL data…</span><button id="refresh">Refresh</button></div>
+  <div class="nav">
+    <div class="seg" id="seasonNav"></div>
+    <div class="seg" id="viewNav"></div>
+  </div>
+  <div class="sub"><span id="status">Loading NFL data…</span><button id="refresh">Refresh</button></div>
   <div id="board"></div>
   <div class="rules" id="rules"></div>
 </main>
@@ -59,16 +88,39 @@
 <script>
 const L = window.LEAGUE, P = L.points;
 const ESPN = "https://site.api.espn.com/apis";
+const SEASONS = Object.keys(L.seasons).map(Number).sort((a, b) => b - a);
+// Postseason "weeks" on ESPN: 1 Wild Card, 2 Divisional, 3 Conference, 4 Pro Bowl (skipped), 5 Super Bowl
+const PLAYOFF_WEEKS = [[1, "Wild Card"], [2, "Divisional"], [3, "Conf. Champ"], [5, "Super Bowl"]];
+const cache = {}; // per season: { teams, playoffBoards, regularBoards }
+
+let state = { season: L.currentSeason, view: "standings" };
 
 async function getJSON(url) {
   const r = await fetch(url, { cache: "no-store" });
-  if (!r.ok) throw new Error(`${r.status} from ${url}`);
+  if (!r.ok) throw new Error(`${r.status} from ESPN`);
   return r.json();
 }
+const scoreboard = (season, type, week) =>
+  getJSON(`${ESPN}/site/v2/sports/football/nfl/scoreboard?seasontype=${type}&week=${week}&dates=${season}`)
+    .catch(() => ({ events: [] }));
 
-// Regular season: wins + clinch flags (x/y = playoff berth, z = division, * = division + bye)
-async function loadStandings() {
-  const d = await getJSON(`${ESPN}/v2/sports/football/nfl/standings?season=${L.season}`);
+// Completed games in a scoreboard -> list of winning team abbreviations (ties have no winner)
+function winners(board, season) {
+  const out = { done: 0, total: 0, wins: [] };
+  for (const ev of board.events || []) {
+    if (ev.season && ev.season.year !== season) continue;
+    const c = ev.competitions[0];
+    out.total++;
+    if (!c.status.type.completed) continue;
+    out.done++;
+    const w = c.competitors.find(t => t.winner);
+    if (w) out.wins.push(w.team.abbreviation);
+  }
+  return out;
+}
+
+async function loadStandings(season) {
+  const d = await getJSON(`${ESPN}/v2/sports/football/nfl/standings?season=${season}`);
   const teams = {};
   for (const conf of d.children) {
     for (const e of conf.standings.entries) {
@@ -89,25 +141,31 @@ async function loadStandings() {
   return teams;
 }
 
-// Postseason: weeks 1-3 (WC, DIV, CONF) and 5 (Super Bowl); week 4 is the Pro Bowl.
-async function loadPlayoffs(teams) {
-  const weeks = [1, 2, 3, 5];
-  const boards = await Promise.all(weeks.map(w =>
-    getJSON(`${ESPN}/site/v2/sports/football/nfl/scoreboard?seasontype=3&week=${w}&dates=${L.season}`)
-      .catch(() => ({ events: [] }))));
-  boards.forEach((b, i) => {
-    for (const ev of b.events || []) {
-      if (ev.season && ev.season.year !== L.season) continue;
-      const c = ev.competitions[0];
-      if (!c.status.type.completed) continue;
-      const winner = c.competitors.find(t => t.winner);
-      const t = winner && teams[winner.team.abbreviation];
-      if (!t) continue;
-      t.playoffWins++;
-      if (weeks[i] === 3) t.confChamp = true;
-      if (weeks[i] === 5) t.sbWin = true;
-    }
-  });
+async function loadSeason(season, force) {
+  const c = cache[season] && !force ? cache[season] : (cache[season] = {});
+  if (!c.teams) {
+    const [teams, ...boards] = await Promise.all([
+      loadStandings(season), ...PLAYOFF_WEEKS.map(([w]) => scoreboard(season, 3, w))]);
+    c.playoffBoards = boards;
+    boards.forEach((b, i) => {
+      for (const abbr of winners(b, season).wins) {
+        const t = teams[abbr]; if (!t) continue;
+        t.playoffWins++;
+        if (PLAYOFF_WEEKS[i][0] === 3) t.confChamp = true;
+        if (PLAYOFF_WEEKS[i][0] === 5) t.sbWin = true;
+      }
+    });
+    c.teams = teams;
+  }
+  return c;
+}
+
+async function loadRegularBoards(season) {
+  const c = cache[season];
+  if (!c.regularBoards) {
+    c.regularBoards = await Promise.all(Array.from({ length: 18 }, (_, i) => scoreboard(season, 2, i + 1)));
+  }
+  return c.regularBoards;
 }
 
 function score(t) {
@@ -118,20 +176,25 @@ function score(t) {
     + (t.confChamp ? P.conferenceChampion : 0)
     + (t.sbWin ? P.superBowlWin : 0);
 }
+const bonus = t => (t.clinched ? P.clinchPlayoffs : 0) + (t.division ? P.divisionWinner : 0);
 
-const yes = (v, pts) => v ? `<span class="chk">✓ +${pts}</span>` : `<span class="dim">—</span>`;
-
-function render(teams) {
-  const rows = Object.entries(L.owners).map(([owner, abbrs]) => {
+function ownerTotals(season, teams) {
+  return Object.entries(L.seasons[season].owners).map(([owner, abbrs]) => {
     const list = abbrs.map(a => teams[a] || { abbr: a, name: a, record: "?", wins: 0, playoffWins: 0 })
       .map(t => ({ ...t, pts: score(t) }))
       .sort((a, b) => b.pts - a.pts || b.wins - a.wins);
     return { owner, list, total: list.reduce((s, t) => s + t.pts, 0) };
   }).sort((a, b) => b.total - a.total);
+}
 
+// ---------- Standings view ----------
+const yes = (v, pts) => v ? `<span class="chk">✓ +${pts}</span>` : `<span class="dim">—</span>`;
+
+function renderStandings(season, teams) {
+  const rows = ownerTotals(season, teams);
   const top = Math.max(1, rows[0].total);
   let rank = 0, prev = null;
-  document.getElementById("board").innerHTML = rows.map((r, i) => {
+  return rows.map((r, i) => {
     if (r.total !== prev) rank = i + 1; prev = r.total;
     const alive = r.list.filter(t => t.clinched).length;
     return `
@@ -160,17 +223,123 @@ function render(teams) {
   }).join("");
 }
 
-async function refresh() {
-  const status = document.getElementById("status");
-  status.textContent = "Updating…";
+// ---------- Week-by-week view ----------
+function buildWeeks(season, c, regularBoards) {
+  const owners = Object.keys(L.seasons[season].owners);
+  const ownerOf = {};
+  for (const o of owners) for (const a of L.seasons[season].owners[o]) ownerOf[a] = o;
+  const blank = () => Object.fromEntries(owners.map(o => [o, 0]));
+  const weeks = [];
+
+  regularBoards.forEach((b, i) => {
+    const g = winners(b, season);
+    if (!g.done) return;
+    const pts = blank();
+    for (const a of g.wins) if (ownerOf[a]) pts[ownerOf[a]] += P.regularSeasonWin;
+    weeks.push({ label: `Week ${i + 1}`, pts, live: g.done < g.total });
+  });
+
+  // Clinch / division bonuses can't be pinned to a single game, so they get their own row.
+  const bon = blank();
+  for (const [a, o] of Object.entries(ownerOf)) if (c.teams[a]) bon[o] += bonus(c.teams[a]);
+  const hasBonus = Object.values(bon).some(v => v);
+
+  const playoffs = [];
+  c.playoffBoards.forEach((b, i) => {
+    const g = winners(b, season);
+    if (!g.done) return;
+    const [wk, label] = PLAYOFF_WEEKS[i];
+    const pts = blank();
+    for (const a of g.wins) {
+      if (!ownerOf[a]) continue;
+      pts[ownerOf[a]] += P.playoffWin
+        + (wk === 3 ? P.conferenceChampion : 0) + (wk === 5 ? P.superBowlWin : 0);
+    }
+    playoffs.push({ label, pts, live: g.done < g.total });
+  });
+
+  return { owners, weeks, playoffs, bonus: hasBonus ? bon : null };
+}
+
+function renderWeekly(season, c, regularBoards) {
+  const { owners, weeks, playoffs, bonus } = buildWeeks(season, c, regularBoards);
+  if (!weeks.length) return `<div class="sub">No games played yet for ${season}.</div>`;
+
+  // Weekly winners: most points that week (ties share it). Weeks still in progress don't count yet.
+  const stats = Object.fromEntries(owners.map(o => [o, { won: 0, best: -1, bestWk: "" }]));
+  const tops = [...weeks, ...playoffs].map(w => {
+    const max = Math.max(...owners.map(o => w.pts[o]));
+    const top = max > 0 ? owners.filter(o => w.pts[o] === max) : [];
+    if (!w.live) for (const o of top) stats[o].won++;
+    for (const o of owners) if (w.pts[o] > stats[o].best) { stats[o].best = w.pts[o]; stats[o].bestWk = w.label; }
+    return top;
+  });
+
+  const mostWon = Math.max(...owners.map(o => stats[o].won));
+  const tiles = [...owners].sort((a, b) => stats[b].won - stats[a].won).map(o => `
+    <div class="tile ${stats[o].won === mostWon && mostWon > 0 ? "lead" : ""}">
+      <div class="name">${o}</div>
+      <div class="big">${stats[o].won}<small>${stats[o].won === 1 ? "week" : "weeks"} on top</small></div>
+      <div class="mini">Best: ${stats[o].best} pts (${stats[o].bestWk})</div>
+    </div>`).join("");
+
+  const running = Object.fromEntries(owners.map(o => [o, 0]));
+  const row = (w, top) => {
+    for (const o of owners) running[o] += w.pts[o];
+    return `<tr><td>${w.label}${w.live ? `<span class="live">● live</span>` : ""}</td>
+      ${owners.map(o => `<td class="${top.includes(o) ? "top" : ""}">${w.pts[o]}</td>`).join("")}
+      <td class="mini">${top.length ? top.join(", ") : "—"}</td></tr>`;
+  };
+  const head = `<tr><th>Week</th>${owners.map(o => `<th>${o}</th>`).join("")}<th>Top</th></tr>`;
+  let body = weeks.map((w, i) => row(w, tops[i])).join("");
+  if (bonus) {
+    for (const o of owners) running[o] += bonus[o];
+    body += `<tr class="note"><td>Clinch &amp; division</td>${owners.map(o => `<td>${bonus[o] ? "+" + bonus[o] : "—"}</td>`).join("")}<td></td></tr>`;
+  }
+  body += playoffs.map((w, i) => row(w, tops[weeks.length + i])).join("");
+  const maxTotal = Math.max(...owners.map(o => running[o]));
+  body += `<tr class="sum"><td>Total</td>${owners.map(o => `<td class="${running[o] === maxTotal ? "top" : ""}">${running[o]}</td>`).join("")}<td></td></tr>`;
+
+  return `<h2 style="margin-top:4px">Weeks on top</h2><div class="tiles">${tiles}</div>
+    <h2>Points by week <span class="mini">(★ = top scorer that week)</span></h2>
+    <div class="card"><div class="tablewrap"><table>${head}${body}</table></div></div>`;
+}
+
+// ---------- Navigation ----------
+function readHash() {
+  const [s, v] = location.hash.replace("#", "").split("/");
+  state.season = SEASONS.includes(Number(s)) ? Number(s) : L.currentSeason;
+  state.view = v === "weekly" ? "weekly" : "standings";
+}
+function renderNav() {
+  const link = (s, v, text, on) => `<a href="#${s}/${v}" class="${on ? "on" : ""}">${text}</a>`;
+  document.getElementById("seasonNav").innerHTML =
+    SEASONS.map(s => link(s, state.view, s === L.currentSeason ? `${s} (live)` : s, s === state.season)).join("");
+  document.getElementById("viewNav").innerHTML =
+    link(state.season, "standings", "Standings", state.view === "standings") +
+    link(state.season, "weekly", "Week by week", state.view === "weekly");
+}
+
+async function refresh(force) {
+  readHash(); renderNav();
+  const status = document.getElementById("status"), board = document.getElementById("board");
+  const { season, view } = state;
+  status.textContent = "Loading…";
   try {
-    const teams = await loadStandings();
-    await loadPlayoffs(teams);
-    render(teams);
-    status.textContent = `Live from ESPN · updated ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} · auto-refreshes every 5 min`;
+    if (force) delete cache[season];
+    const c = await loadSeason(season);
+    const html = view === "weekly"
+      ? renderWeekly(season, c, await loadRegularBoards(season))
+      : renderStandings(season, c.teams);
+    if (state.season !== season || state.view !== view) return; // user switched meanwhile
+    board.innerHTML = html;
+    const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    status.textContent = season === L.currentSeason
+      ? `${season}/${String(season + 1).slice(2)} season · live from ESPN · updated ${time} · auto-refreshes every 5 min`
+      : `${season}/${String(season + 1).slice(2)} season · final`;
   } catch (e) {
     status.textContent = "";
-    document.getElementById("board").innerHTML = `<div class="err">Couldn't load NFL data: ${e.message}</div>`;
+    board.innerHTML = `<div class="err">Couldn't load NFL data: ${e.message}</div>`;
   }
 }
 
@@ -180,9 +349,10 @@ document.getElementById("rules").innerHTML = "<strong>Scoring:</strong> " + [
   ["Division winner", P.divisionWinner], ["Playoff win", P.playoffWin],
   ["Conference champion", P.conferenceChampion], ["Super Bowl win", P.superBowlWin],
 ].map(([k, v]) => `<span>${k} = ${v}</span>`).join("");
-document.getElementById("refresh").onclick = refresh;
+document.getElementById("refresh").onclick = () => refresh(true);
+window.addEventListener("hashchange", () => refresh());
 refresh();
-setInterval(refresh, 5 * 60 * 1000);
+setInterval(() => { if (state.season === L.currentSeason) refresh(true); }, 5 * 60 * 1000);
 </script>
 </body>
 </html>

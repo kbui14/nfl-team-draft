@@ -84,7 +84,10 @@
   <div class="rules" id="rules"></div>
 </main>
 
-<script src="league.js"></script>
+<script>
+  // Always fetch the latest league.js (GitHub Pages lets browsers cache files for 10 minutes)
+  document.write('<script src="league.js?v=' + Date.now() + '"><\/script>');
+</script>
 <script>
 const L = window.LEAGUE, P = L.points;
 const ESPN = "https://site.api.espn.com/apis";
